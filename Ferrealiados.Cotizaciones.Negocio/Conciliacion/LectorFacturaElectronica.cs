@@ -75,14 +75,27 @@ public static class LectorFacturaElectronica
             NitEmisor: Nit(doc.Element(Cac + "AccountingSupplierParty")),
             NombreEmisor: Texto(doc.Element(Cac + "AccountingSupplierParty")?.Descendants(Cbc + "RegistrationName").FirstOrDefault()) ?? "",
             NitReceptor: Nit(doc.Element(Cac + "AccountingCustomerParty")),
-            // TaxExclusiveAmount ya descuenta los descuentos a nivel factura (LineExtension no).
-            Subtotal: Numero(totales?.Element(Cbc + "TaxExclusiveAmount")),
+            Subtotal: Subtotal(totales),
             Iva: doc.Elements(Cac + "TaxTotal").Where(EsIva).Sum(t => Numero(t.Element(Cbc + "TaxAmount"))),
             Total: Numero(totales?.Element(Cbc + "PayableAmount")),
             ReferenciaOrden: Texto(doc.Element(Cac + "OrderReference")?.Element(Cbc + "ID")),
             Renglones: doc.Elements().Where(e => e.Name.LocalName is "InvoiceLine" or "CreditNoteLine" or "DebitNoteLine")
                 .Select(MapearRenglon)
                 .ToList());
+    }
+
+    /// Subtotal antes de IVA. TaxExclusiveAmount es la BASE GRAVABLE de la DIAN (0 en facturas sin IVA,
+    /// solo lo gravado en las mixtas, 10% en servicios con AIU): el subtotal es LineExtensionAmount, salvo
+    /// descuento global ANTES del IVA (INVESA: renglones 100.000, descuento 25.000, base 75.000).
+    private static decimal Subtotal(XElement? totales)
+    {
+        var renglones = Numero(totales?.Element(Cbc + "LineExtensionAmount"));
+        var baseGravable = Numero(totales?.Element(Cbc + "TaxExclusiveAmount"));
+        var descuento = Numero(totales?.Element(Cbc + "AllowanceTotalAmount"));
+
+        return descuento > 0 && Math.Abs(baseGravable - (renglones - descuento)) <= 1m
+            ? renglones - descuento
+            : renglones;
     }
 
     private static RenglonFacturaElectronica MapearRenglon(XElement renglon)

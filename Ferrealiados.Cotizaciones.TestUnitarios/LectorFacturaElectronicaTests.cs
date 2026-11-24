@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using Ferrealiados.Cotizaciones.Negocio.Conciliacion;
@@ -11,7 +12,7 @@ public class LectorFacturaElectronicaTests
     internal static string Invoice(
         string numero = "FE5611847", string nitEmisor = "890900652", string fecha = "2026-10-21",
         decimal lineExtension = 100000m, decimal taxExclusive = 75000m, decimal iva = 14250m,
-        decimal payable = 89250m, string? referenciaOrden = null)
+        decimal payable = 89250m, string? referenciaOrden = null, decimal? descuentoGlobal = 25000m)
         => $"""
            <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
                     xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
@@ -30,21 +31,22 @@ public class LectorFacturaElectronicaTests
                <cbc:CompanyID schemeID="1" schemeName="31">901342748</cbc:CompanyID>
              </cac:PartyTaxScheme></cac:Party></cac:AccountingCustomerParty>
              <cac:TaxTotal>
-               <cbc:TaxAmount currencyID="COP">{iva}</cbc:TaxAmount>
+               <cbc:TaxAmount currencyID="COP">{N(iva)}</cbc:TaxAmount>
                <cac:TaxSubtotal><cac:TaxCategory><cbc:Percent>19.00</cbc:Percent>
                  <cac:TaxScheme><cbc:ID>01</cbc:ID><cbc:Name>IVA</cbc:Name></cac:TaxScheme>
                </cac:TaxCategory></cac:TaxSubtotal>
              </cac:TaxTotal>
              <cac:LegalMonetaryTotal>
-               <cbc:LineExtensionAmount currencyID="COP">{lineExtension}</cbc:LineExtensionAmount>
-               <cbc:TaxExclusiveAmount currencyID="COP">{taxExclusive}</cbc:TaxExclusiveAmount>
-               <cbc:PayableAmount currencyID="COP">{payable}</cbc:PayableAmount>
+               <cbc:LineExtensionAmount currencyID="COP">{N(lineExtension)}</cbc:LineExtensionAmount>
+               <cbc:TaxExclusiveAmount currencyID="COP">{N(taxExclusive)}</cbc:TaxExclusiveAmount>
+               {(descuentoGlobal is null ? "" : $"<cbc:AllowanceTotalAmount currencyID=\"COP\">{N(descuentoGlobal.Value)}</cbc:AllowanceTotalAmount>")}
+               <cbc:PayableAmount currencyID="COP">{N(payable)}</cbc:PayableAmount>
              </cac:LegalMonetaryTotal>
              <cac:InvoiceLine>
                <cbc:ID>1</cbc:ID>
                <cbc:InvoicedQuantity unitCode="94">10</cbc:InvoicedQuantity>
-               <cbc:LineExtensionAmount currencyID="COP">{lineExtension}</cbc:LineExtensionAmount>
-               <cac:TaxTotal><cbc:TaxAmount currencyID="COP">{iva}</cbc:TaxAmount>
+               <cbc:LineExtensionAmount currencyID="COP">{N(lineExtension)}</cbc:LineExtensionAmount>
+               <cac:TaxTotal><cbc:TaxAmount currencyID="COP">{N(iva)}</cbc:TaxAmount>
                  <cac:TaxSubtotal><cac:TaxCategory><cbc:Percent>19.00</cbc:Percent>
                    <cac:TaxScheme><cbc:ID>01</cbc:ID><cbc:Name>IVA</cbc:Name></cac:TaxScheme>
                  </cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>
@@ -52,6 +54,9 @@ public class LectorFacturaElectronicaTests
              </cac:InvoiceLine>
            </Invoice>
            """;
+
+    // En un equipo es-CO los decimales saldrían con coma.
+    private static string N(decimal valor) => valor.ToString(CultureInfo.InvariantCulture);
 
     internal static string AttachedDocument(string invoiceXml)
         => $"""
@@ -87,12 +92,32 @@ public class LectorFacturaElectronicaTests
     }
 
     [Fact]
-    public void LeerXml_DescuentoANivelFactura_SubtotalEsTaxExclusiveNoLineExtension()
+    public void LeerXml_DescuentoGlobalAntesDelIva_SubtotalDescuentaElDescuento()
     {
         // Caso real INVESA: 10 x 10.000 con 25% de descuento -> la OC dice 75.000, no 100.000.
-        var factura = LectorFacturaElectronica.LeerXml(Invoice(lineExtension: 100000m, taxExclusive: 75000m));
+        var factura = LectorFacturaElectronica.LeerXml(Invoice(lineExtension: 100000m, taxExclusive: 75000m, descuentoGlobal: 25000m));
 
         Assert.Equal(75000m, factura!.Subtotal);
+    }
+
+    // TaxExclusiveAmount es la base gravable, no el subtotal (renglones, base gravable, descuento global -> esperado).
+    [Theory]
+    [InlineData("119000", "0", null, "119000")]                        // sin IVA (agua)
+    [InlineData("1563298", "1342734", null, "1563298")]                // mixta: solo una parte paga IVA
+    [InlineData("3000000", "272727.27", "0", "3000000")]               // AIU: IVA sobre la utilidad
+    [InlineData("1264000", "1264000", "151250", "1264000")]            // pronto pago: descuento después del IVA
+    [InlineData("58822296", "21192569", "37629727", "21192569")]       // descuento antes del IVA
+    [InlineData("1134118", "1136074", "372", "1134118")]               // bolsas de obsequio en $0
+    [InlineData("100000", "75000", "25000", "75000")]                  // INVESA
+    public void LeerXml_Subtotal_EsLaSumaDeRenglonesSalvoDescuentoAntesDelIva(
+        string renglones, string baseGravable, string? descuento, string esperado)
+    {
+        var factura = LectorFacturaElectronica.LeerXml(Invoice(
+            lineExtension: decimal.Parse(renglones, CultureInfo.InvariantCulture),
+            taxExclusive: decimal.Parse(baseGravable, CultureInfo.InvariantCulture),
+            descuentoGlobal: descuento is null ? null : decimal.Parse(descuento, CultureInfo.InvariantCulture)));
+
+        Assert.Equal(decimal.Parse(esperado, CultureInfo.InvariantCulture), factura!.Subtotal);
     }
 
     [Theory]

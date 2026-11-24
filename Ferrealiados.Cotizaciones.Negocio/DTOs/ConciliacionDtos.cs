@@ -172,3 +172,16 @@ public record DetalleFacturaConciliadaDto(
     FacturaConciliadaDto Conciliacion,
     IReadOnlyList<RenglonComparacionDto> RenglonesFactura,
     IReadOnlyList<RenglonComparacionDto> RenglonesOrdenCompra);
+
+// Resultado de releer el XML guardado cuando cambia cómo se calculan los totales.
+public sealed record RecalculoTotalesResultadoDto(
+    int VersionAnterior,
+    int VersionNueva,
+    int Revisadas,
+    int Iguales,
+    int Suben,
+    int Bajan,
+    int Ilegibles,
+    IReadOnlyList<FacturaRecalculadaDto> Bajadas);
+
+public sealed record FacturaRecalculadaDto(int Id, string Numero, string NitEmisor, string NombreEmisor, decimal SubtotalAntes, decimal SubtotalDespues);

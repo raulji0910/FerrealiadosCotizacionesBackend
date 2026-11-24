@@ -27,4 +27,8 @@ public static class ClavesConfiguracion
     // Hora UTC (ISO 8601) de la última vez que el Sincronizador subió la cartera de clientes: es la
     // "fecha de corte" que se muestra en la pantalla y en el correo.
     public const string UltimaSincronizacionCartera = "CARTERA_ULTIMA_SINCRONIZACION";
+
+    // Versión de LectorFacturaElectronica con la que se calcularon Subtotal/IVA/Total de las facturas
+    // guardadas. Si el código trae una mayor, al arrancar la API se relee el XML de todas.
+    public const string VersionLecturaXml = "CONCILIACION_VERSION_LECTURA_XML";
 }

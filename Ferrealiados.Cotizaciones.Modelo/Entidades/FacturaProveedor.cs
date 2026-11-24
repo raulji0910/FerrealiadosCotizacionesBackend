@@ -32,7 +32,7 @@ public class FacturaProveedor
     [MaxLength(20)]
     public required string NitReceptor { get; set; }
 
-    // Sin IVA y ya con descuentos a nivel factura (TaxExclusiveAmount del XML).
+    // Sin IVA: suma de renglones (LineExtensionAmount), menos el descuento global solo si es antes del IVA.
     [Column(TypeName = "decimal(18,2)")]
     public decimal Subtotal { get; set; }
 

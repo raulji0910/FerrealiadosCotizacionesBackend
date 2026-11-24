@@ -20,6 +20,7 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("Default")));
 
 builder.Services.AddNegocio();
+builder.Services.AddHostedService<Ferrealiados.Cotizaciones.Api.Servicios.RecalculoTotalesConciliacionAlArrancar>();
 builder.Services.Configure<DatosEmpresaOptions>(builder.Configuration.GetSection(DatosEmpresaOptions.SeccionConfiguracion));
 builder.Services.Configure<Ferrealiados.Cotizaciones.Negocio.Cartera.SmtpOptions>(
     builder.Configuration.GetSection(Ferrealiados.Cotizaciones.Negocio.Cartera.SmtpOptions.SeccionConfiguracion));

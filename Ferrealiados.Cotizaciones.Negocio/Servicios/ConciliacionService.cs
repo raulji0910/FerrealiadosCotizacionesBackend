@@ -15,6 +15,11 @@ public class ConciliacionService(AppDbContext db, TimeProvider reloj) : IConcili
 {
     private static readonly ReglasConciliacion Reglas = new();
 
+    // Sube cuando cambia cómo LectorFacturaElectronica calcula los totales. 2 = subtotal por
+    // LineExtensionAmount (antes TaxExclusiveAmount, que es la base gravable y daba 0 en facturas sin IVA).
+    public const int VersionLecturaXml = 2;
+    private const int TandaRecalculo = 200;
+
     // NIT de Ferrealiados JV, el receptor de las facturas de compra.
     public const string NitFerrealiados = "901342748";
 
@@ -509,6 +514,88 @@ public class ConciliacionService(AppDbContext db, TimeProvider reloj) : IConcili
             p.First.Cantidad == p.Second.Cantidad &&
             p.First.ValorUnitario == p.Second.ValorUnitario &&
             p.First.PorcentajeIva == p.Second.PorcentajeIva);
+    }
+
+    // El subtotal se guarda al registrar y el registro deduplica por CUFE, así que volver a mandar los
+    // XML no corrige nada: hay que releer el XML guardado. Corre una sola vez por versión del lector;
+    // por tandas porque el servidor anda justo de RAM. Devuelve null si ya estaba al día.
+    public async Task<RecalculoTotalesResultadoDto?> RecalcularTotalesSiHaceFaltaAsync(CancellationToken ct = default)
+    {
+        var fila = await db.ConfiguracionSistema.FirstOrDefaultAsync(c => c.Clave == ClavesConfiguracion.VersionLecturaXml, ct);
+        var guardada = int.TryParse(fila?.Valor, out var v) ? v : 0;
+        if (guardada >= VersionLecturaXml)
+            return null;
+
+        int revisadas = 0, iguales = 0, suben = 0, bajan = 0, ilegibles = 0;
+        var bajadas = new List<FacturaRecalculadaDto>();
+        var ultimoId = 0;
+        while (true)
+        {
+            var tanda = await db.FacturasProveedor
+                .Where(f => f.Id > ultimoId)
+                .OrderBy(f => f.Id)
+                .Take(TandaRecalculo)
+                .ToListAsync(ct);
+            if (tanda.Count == 0)
+                break;
+            ultimoId = tanda[^1].Id;
+
+            foreach (var factura in tanda)
+            {
+                revisadas++;
+                FacturaElectronica? leida;
+                try
+                {
+                    leida = LectorFacturaElectronica.LeerXml(factura.Xml);
+                }
+                catch (System.Xml.XmlException)
+                {
+                    leida = null;
+                }
+                if (leida is null)
+                {
+                    ilegibles++;
+                    continue;
+                }
+
+                if (leida.Subtotal == factura.Subtotal && leida.Iva == factura.Iva && leida.Total == factura.Total)
+                {
+                    iguales++;
+                    continue;
+                }
+
+                if (leida.Subtotal < factura.Subtotal)
+                {
+                    bajan++;
+                    bajadas.Add(new FacturaRecalculadaDto(factura.Id, factura.Numero, factura.NitEmisor, factura.NombreEmisor,
+                        factura.Subtotal, leida.Subtotal));
+                }
+                else
+                    suben++;
+
+                factura.Subtotal = leida.Subtotal;
+                factura.Iva = leida.Iva;
+                factura.Total = leida.Total;
+            }
+
+            await db.SaveChangesAsync(ct);
+            db.ChangeTracker.Clear();
+        }
+
+        var valor = VersionLecturaXml.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        fila = await db.ConfiguracionSistema.FirstOrDefaultAsync(c => c.Clave == ClavesConfiguracion.VersionLecturaXml, ct);
+        if (fila is null)
+            db.ConfiguracionSistema.Add(new ConfiguracionSistema
+            {
+                Clave = ClavesConfiguracion.VersionLecturaXml,
+                Valor = valor,
+                Descripcion = "Versión del lector de XML con la que se calcularon los totales de las facturas de proveedor. La escribe el sistema.",
+            });
+        else
+            fila.Valor = valor;
+        await db.SaveChangesAsync(ct);
+
+        return new RecalculoTotalesResultadoDto(guardada, VersionLecturaXml, revisadas, iguales, suben, bajan, ilegibles, bajadas);
     }
 
     private async Task GuardarUltimaSincronizacionAsync(DateTime ahora, CancellationToken ct)

@@ -46,6 +46,49 @@ public class ConciliacionServiceTests
     }
 
     [Fact]
+    public async Task RecalcularTotales_ReleeElXmlUnaSolaVezYCorrigeLoGuardado()
+    {
+        using var db = CrearContexto();
+        var servicio = CrearServicio(db);
+        // Factura de agua sin IVA: renglones 119.000, base gravable 0.
+        var agua = LectorFacturaElectronicaTests.Invoice(numero: "AG1", lineExtension: 119000m, taxExclusive: 0m, iva: 0m,
+            payable: 119000m, descuentoGlobal: null);
+        await servicio.RegistrarFacturasAsync([
+            new FacturaXmlEntradaDto(LectorFacturaElectronicaTests.AttachedDocument(agua), "ag.xml", null, null), Xml()]);
+        // Simula lo que guardó la versión anterior del lector.
+        var guardada = await db.FacturasProveedor.SingleAsync(f => f.Numero == "AG1");
+        guardada.Subtotal = 0m;
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var primera = await servicio.RecalcularTotalesSiHaceFaltaAsync();
+        var segunda = await servicio.RecalcularTotalesSiHaceFaltaAsync();
+
+        Assert.NotNull(primera);
+        Assert.Equal((2, 1, 1, 0), (primera.Revisadas, primera.Iguales, primera.Suben, primera.Bajan));
+        Assert.Null(segunda);
+        Assert.Equal(119000m, (await db.FacturasProveedor.SingleAsync(f => f.Numero == "AG1")).Subtotal);
+        Assert.Equal(75000m, (await db.FacturasProveedor.SingleAsync(f => f.Numero == "FE5611847")).Subtotal);
+    }
+
+    [Fact]
+    public async Task RecalcularTotales_SiElSubtotalBaja_LoReporta()
+    {
+        using var db = CrearContexto();
+        var servicio = CrearServicio(db);
+        await servicio.RegistrarFacturasAsync([Xml()]);
+        var guardada = await db.FacturasProveedor.SingleAsync();
+        guardada.Subtotal = 80000m;
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var r = await servicio.RecalcularTotalesSiHaceFaltaAsync();
+
+        var bajada = Assert.Single(r!.Bajadas);
+        Assert.Equal((80000m, 75000m), (bajada.SubtotalAntes, bajada.SubtotalDespues));
+    }
+
+    [Fact]
     public async Task RegistrarFacturas_XmlInvalido_CuentaComoNoReconocida()
     {
         using var db = CrearContexto();
