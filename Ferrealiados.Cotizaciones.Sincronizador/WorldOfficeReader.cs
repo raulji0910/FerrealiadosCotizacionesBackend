@@ -43,8 +43,9 @@ public class WorldOfficeReader(string connectionString)
             """;
 
         // Costo = Cantidad x MontoMonetarioUnitario; NO TotalRenglon (en Ferrealiados trae un valor
-        // con margen, ~1.16-1.25x el costo). El IVA viene del producto (Inventarios.Iva, fracción:
-        // 0.19), porque la línea no trae su propio porcentaje.
+        // con margen, ~1.16-1.25x el costo). El IVA es el del RENGLÓN (CCA_M_Inventarios.Iva,
+        // fracción 0.19): en la OC se puede quitar o cambiar. Antes se tomaba el de la ficha del producto
+        // (caso OC 20345 de Jimaco, 2026-12-02). Solo si el renglón no lo trae, el del producto.
         const string sqlRenglones = """
             SELECT
                 c.IdAsientoContable,
@@ -52,7 +53,7 @@ public class WorldOfficeReader(string connectionString)
                 inv.Descripción            AS Descripcion,
                 c.Cantidad,
                 c.MontoMonetarioUnitario   AS ValorUnitario,
-                inv.Iva
+                COALESCE(c.Iva, inv.Iva) AS Iva
             FROM CCA_M_Inventarios c
             JOIN [CuentasContables - Asientos] a ON a.IdAsientoContable = c.IdAsientoContable
             LEFT JOIN Inventarios inv ON inv.IdInventario = c.IdInventario
